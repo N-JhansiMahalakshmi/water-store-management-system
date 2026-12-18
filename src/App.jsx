@@ -5,6 +5,7 @@ import {
   getDocs,
   writeBatch,
   doc,
+  updateDoc,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import "./App.css";
@@ -22,7 +23,7 @@ function ProductsPage() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
+const [selectedProduct, setSelectedProduct] = useState(null);
   useEffect(() => {
     async function fetchProducts() {
       try {
@@ -114,72 +115,150 @@ function ProductsPage() {
               <div className="product-card-bottom">
                 <span>Stock: {product.stock ?? 0}</span>
                 <button
-                  onClick={() =>
-                    alert(
-                      "Product details:\n" +
-                        JSON.stringify(product, null, 2)
-                    )
-                  }
-                >
-                  View Details
-                </button>
+  type="button"
+  onClick={() => {
+    console.log("BUTTON CLICKED", product);
+    setSelectedProduct(product);
+  }}
+>
+  View Details
+</button>
               </div>
             </div>
           ))}
         </div>
       )}
+      {selectedProduct && (
+  <div
+    className="product-modal-overlay"
+    onClick={() => setSelectedProduct(null)}
+  >
+    <div
+      className="product-modal"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="product-modal-header">
+        <div>
+          <h2>Product Details</h2>
+          <p>Complete product information</p>
+        </div>
+
+        <button
+          className="modal-close"
+          onClick={() => setSelectedProduct(null)}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="product-modal-body">
+        <div className="product-modal-icon">💧</div>
+
+        <h3>{selectedProduct.name || "Unnamed Product"}</h3>
+        <p className="product-id">ID: {selectedProduct.id}</p>
+
+        <div className="product-modal-info">
+          <div>
+            <span>Category</span>
+            <strong>{selectedProduct.category || "Not provided"}</strong>
+          </div>
+
+          <div>
+            <span>Selling Price</span>
+            <strong>
+              ₹{Number(selectedProduct.price || 0).toLocaleString("en-IN")}
+            </strong>
+          </div>
+
+          <div>
+            <span>Wholesale Price</span>
+            <strong>
+              ₹{Number(selectedProduct.wholesalePrice || 0).toLocaleString("en-IN")}
+            </strong>
+          </div>
+
+          <div>
+            <span>Available Stock</span>
+            <strong>{selectedProduct.stock ?? 0}</strong>
+          </div>
+
+          <div>
+            <span>Availability</span>
+            <strong>
+              {Number(selectedProduct.stock) > 0 ? "In Stock" : "Out of Stock"}
+            </strong>
+          </div>
+        </div>
+
+        <div className="product-modal-description">
+          <h4>Description</h4>
+          <p>{selectedProduct.description || "No description available."}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
     </section>
   );
 }
 
 // ORDERS, DEALERS AND SERVICE REQUESTS
+
 function DataManagementPage({ title, collectionName, fields }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [updatingId, setUpdatingId] = useState("");
 
   useEffect(() => {
     async function loadRecords() {
-      setLoading(true);
-      setError("");
-
       try {
-        const snapshot = await getDocs(
-          collection(db, collectionName)
-        );
-
-        setRecords(
-          snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          }))
-        );
+        const snapshot = await getDocs(collection(db, collectionName));
+        setRecords(snapshot.docs.map(item => ({
+          id: item.id,
+          ...item.data()
+        })));
       } catch (err) {
-        console.error(`${title} error:`, err);
         setError(err.message);
       } finally {
         setLoading(false);
       }
     }
-
     loadRecords();
-  }, [collectionName, title]);
+  }, [collectionName]);
 
   const formatValue = (value) => {
-    if (value === undefined || value === null || value === "") {
-      return "Not provided";
-    }
-
-    if (typeof value === "object") {
-      if (value.toDate) {
-        return value.toDate().toLocaleDateString("en-IN");
-      }
-
-      return JSON.stringify(value);
-    }
-
+    if (value == null || value === "") return "Not provided";
+    if (value?.toDate) return value.toDate().toLocaleDateString("en-IN");
+    if (typeof value === "object") return JSON.stringify(value);
     return String(value);
   };
+
+  const updateStatus = async (record, newStatus) => {
+    try {
+      setUpdatingId(record.id);
+      await updateDoc(doc(db, collectionName, record.id), {
+        status: newStatus
+      });
+
+      setRecords(previous => previous.map(item =>
+        item.id === record.id
+          ? { ...item, status: newStatus }
+          : item
+      ));
+    } catch (err) {
+      alert("Status update failed: " + err.message);
+    } finally {
+      setUpdatingId("");
+    }
+  };
+
+  const statusOptions =
+    collectionName === "dealers"
+      ? ["Pending", "Approved", "Rejected"]
+      : collectionName === "orders"
+      ? ["Pending", "Confirmed", "Processing", "Shipped", "Delivered", "Cancelled"]
+      : ["Pending", "Scheduled", "In Progress", "Completed", "Cancelled"];
 
   return (
     <section className="management-page">
@@ -188,71 +267,65 @@ function DataManagementPage({ title, collectionName, fields }) {
           <h2>{title}</h2>
           <p>Manage and monitor your store {title.toLowerCase()}.</p>
         </div>
-
-        <span className="management-count">
-          {records.length} Total
-        </span>
+        <span className="management-count">{records.length} Total</span>
       </div>
 
       {loading && <p>Loading {title.toLowerCase()}...</p>}
-
-      {error && (
-        <div className="management-empty">
-          <h3>Unable to load {title}</h3>
-          <p>{error}</p>
-        </div>
-      )}
+      {error && <p>Unable to load data: {error}</p>}
 
       {!loading && !error && records.length === 0 && (
         <div className="management-empty">
           <div className="empty-icon">📂</div>
           <h3>No {title.toLowerCase()} yet</h3>
-          <p>
-            New records from your store will appear here when
-            they are added to Firebase.
-          </p>
+          <p>New records will appear here when added to Firebase.</p>
         </div>
       )}
 
       {!loading && !error && records.length > 0 && (
         <div className="management-grid">
-          {records.map((record) => (
+          {records.map(record => (
             <article className="management-card" key={record.id}>
               <div className="management-card-header">
                 <span className="management-type">{title}</span>
-
                 <span className="management-status">
-                  {formatValue(record.status || "Pending")}
+                  {record.status || "Pending"}
                 </span>
               </div>
 
               <h3>
-                {record.name ||
-                  record.customerName ||
-                  record.fullName ||
-                  record.businessName ||
-                  record.id}
+                {record.name || record.customerName ||
+                 record.fullName || record.businessName || record.id}
               </h3>
 
               <p className="management-id">ID: {record.id}</p>
 
               <div className="management-details">
-                {fields.map((field) => (
+                {fields.map(field => (
                   <div className="management-detail" key={field}>
-                    <span>
-                      {field.replace(/([A-Z])/g, " $1")}
-                    </span>
-
+                    <span>{field.replace(/([A-Z])/g, " $1")}</span>
                     <strong>{formatValue(record[field])}</strong>
                   </div>
                 ))}
               </div>
 
+              <label className="status-label">
+                Update Status
+              </label>
+              <select
+                className="status-select"
+                value={record.status || "Pending"}
+                disabled={updatingId === record.id}
+                onChange={e => updateStatus(record, e.target.value)}
+              >
+                {statusOptions.map(status => (
+                  <option key={status} value={status}>{status}</option>
+                ))}
+              </select>
+
               <button
+                type="button"
                 className="management-view-button"
-                onClick={() =>
-                  alert(JSON.stringify(record, null, 2))
-                }
+                onClick={() => alert(JSON.stringify(record, null, 2))}
               >
                 View Details
               </button>
